@@ -50,10 +50,18 @@ Instalator zapyta o dwa interfejsy i zakres adresów, a na końcu wypisze adres 
 
 ## Obsługa
 
-1. Otwórz panel: `http://<IP serwera>:8080`. Chromecasty pojawiają się same.
+1. Otwórz panel: `http://<IP serwera>:8080`. Chromecasty pojawiają się same, bez względu na to, skąd mają adres IP.
 2. Nadaj im nazwy, np. „Pokój 203”.
 3. Wydrukuj kartę z kodem QR dla każdego pokoju.
 4. Po wyjeździe gościa kliknij **Wymelduj i zmień kod**. Dostęp znika od razu, a kartę trzeba wydrukować ponownie.
+
+### Wykrywanie
+
+Co minutę serwer sprawdza cały VLAN Chromecastów (ARP) i traktuje jako Chromecast każde urządzenie z otwartym portem 8009. Działa to także wtedy, gdy AP blokuje mDNS. Zmianę adresu z DHCP serwer rozpoznaje po MAC. Router i inne urządzenia bez tego portu są na dole panelu i nie są udostępniane gościom.
+
+### Aktywność i logi
+
+Strona **Aktywność i logi** pokazuje na żywo, jaka aplikacja działa na ekranie i ile danych wymienia telefon z Chromecastem, oraz dziennik: wykrycia, zmiany adresów, online/offline, wpisane kody, zapytania telefonów i zablokowane próby. Filmy z internetu idą przez router, więc ich ruchu serwer nie widzi. Dziennik zawiera adresy MAC gości i kasuje się po 14 dniach.
 
 Panel jest zablokowany z sieci gości i Chromecastów. Wyjątki dopisuje się w `[admin] allow`; instalator dodaje tam adres, z którego jesteś połączony przez SSH. Panel działa po HTTP, więc wchodź na niego z zaufanej sieci albo przez tunel: `ssh -L 8080:127.0.0.1:8080 uzytkownik@serwer`.
 
@@ -68,7 +76,7 @@ Panel jest zablokowany z sieci gości i Chromecastów. Wyjątki dopisuje się w 
 
 ## Gdy coś nie działa
 
-- **Panel nie pokazuje Chromecastów:** serwer nie dostaje mDNS z VLAN 20. Sprawdź tag VLAN, izolację klientów i filtrowanie multicastu na AP.
+- **Panel nie pokazuje Chromecastów:** sprawdź tag VLAN 20 na karcie serwera i izolację klientów Wi-Fi. Jeśli urządzenie jest w sekcji „Inne urządzenia”, serwer je widzi, ale port 8009 jest zamknięty.
 - **Portal prosi o połączenie z Wi-Fi:** telefon używa VPN-u lub danych komórkowych albo jest w innej podsieci niż serwer.
 - **Telefon połączony, ale brak ikony Cast:** zamknij aplikację całkowicie i otwórz ponownie. Na iPhonie sprawdź Ustawienia → Prywatność → Sieć lokalna.
 - **Ikona jest, ale nie łączy:** sprawdź, czy inny firewall na serwerze (ufw, Docker) nie blokuje przekazywania pakietów.

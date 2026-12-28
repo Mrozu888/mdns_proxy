@@ -63,7 +63,7 @@ async def doctor(cfg):
     path = os.path.join(cfg.state_dir, "castgate.db")
     devices = DB(path).devices() if os.path.exists(path) else []
     report(bool(devices), f"znalezione Chromecasty: {len(devices)}",
-           "sprawdź VLAN Chromecastów, izolację klientów Wi-Fi i filtrowanie multicastu")
+           "sprawdź tag VLAN na karcie serwera i izolację klientów Wi-Fi")
     for d in devices:
         age = int(time.time() - d["last_seen"])
         print(f"       {d['label'] or d['name']}: {d['ip']} -> {d['vip']}, widziany {age} s temu")

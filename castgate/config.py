@@ -24,6 +24,7 @@ class Config:
     session_hours: float = 24
     code_length: int = 6
     stop_playback: bool = True
+    scan: bool = True
     tcp_ports: list = field(default_factory=lambda: ["8008-8009", "8443"])
     udp_ports: list = field(default_factory=lambda: ["32768-61000"])
     state_dir: str = "/var/lib/castgate"
@@ -60,6 +61,7 @@ def parse(data):
     admin = data.get("admin", {})
     sessions = data.get("sessions", {})
     cast = data.get("cast", {})
+    discovery = data.get("discovery", {})
     try:
         first, _, last = net["vip_pool"].partition("-")
         cfg = Config(
@@ -75,6 +77,7 @@ def parse(data):
         cfg.session_hours = float(sessions.get("hours", cfg.session_hours))
         cfg.code_length = int(sessions.get("code_length", cfg.code_length))
         cfg.stop_playback = bool(sessions.get("stop_playback", cfg.stop_playback))
+        cfg.scan = bool(discovery.get("scan", cfg.scan))
     except KeyError as e:
         raise ConfigError(f"brakuje ustawienia [network] {e.args[0]}") from None
     except ValueError as e:

@@ -239,9 +239,10 @@ def legacy(reply, query):
 class GuestResponder:
     """Answers each phone only about the devices it holds a session for."""
 
-    def __init__(self, iface, devices_for, on_client):
+    def __init__(self, iface, devices_for, on_client, on_answer):
         self.devices_for = devices_for  # (mac) -> list of device rows
         self.on_client = on_client      # (mac, ip), lets sessions follow a DHCP change
+        self.on_answer = on_answer      # (mac, device), for the activity log
         self.raw = RawMdns(iface, self._on_packet)
 
     def _on_packet(self, pkt):
@@ -259,6 +260,7 @@ class GuestResponder:
             if pkt.src_port != PORT:
                 self.raw.send(legacy(reply, query), pkt.src_mac, device["vip"], pkt.src_ip, pkt.src_port)
             self.raw.send(reply.pack(), pkt.src_mac, device["vip"])
+            self.on_answer(pkt.src_mac, device)
 
     def announce(self, mac, device, goodbye=False):
         self.raw.send(announcement(device, goodbye), mac, device["vip"])
@@ -280,6 +282,7 @@ class Found:
     instance: bytes
     host: bytes
     txt: bytes
+    mac: str = ""
 
 
 class Discovery:
@@ -299,6 +302,12 @@ class Discovery:
         for name, qtype in questions or [(SERVICE, QTYPE.PTR)]:
             q.add_question(DNSQuestion(DNSLabel(name), qtype))
         self.raw.send(q.pack())
+
+    def query_host(self, ip, mac):
+        """Ask one host directly, for networks where multicast does not get through."""
+        q = DNSRecord(DNSHeader(id=0, qr=0, rd=0))
+        q.add_question(DNSQuestion(DNSLabel(SERVICE), QTYPE.PTR, FLUSH))  # top bit: unicast reply, please
+        self.raw.send(q.pack(), mac, dst_ip=ip)
 
     def _on_packet(self, pkt):
         msg = parse_dns(pkt.payload)
@@ -320,13 +329,13 @@ class Discovery:
             elif r.rtype == QTYPE.A:
                 self._put(self.addr, name, str(r.rdata))
         for instance in touched:
-            self._emit(instance)
+            self._emit(instance, pkt.src_mac)
 
     def _put(self, table, name, value):
         if name in table or len(table) < self.LIMIT:
             table[name] = value
 
-    def _emit(self, instance):
+    def _emit(self, instance, mac):
         name = tuple(p.lower() for p in instance)
         if len(name) != 4 or name[1:] != SERVICE:
             return
@@ -350,7 +359,7 @@ class Discovery:
             return
         self.on_found(Found(
             id=info["id"][:64], name=info.get("fn", "Chromecast")[:64], model=info.get("md", "")[:64],
-            ip=ip, port=port, instance=instance[0], host=target[0], txt=pack_txt(txt),
+            ip=ip, port=port, instance=instance[0], host=target[0], txt=pack_txt(txt), mac=mac,
         ))
 
     def close(self):

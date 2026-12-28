@@ -40,9 +40,23 @@ TEXT = {
     },
 }
 
+KINDS = {"device": "Urządzenie", "phone": "Telefon", "session": "Sesja", "traffic": "Ruch",
+         "app": "Aplikacja", "denied": "Odmowa"}
+
 env = Environment(
     loader=FileSystemLoader(os.path.join(os.path.dirname(__file__), "templates")), autoescape=True
 )
+
+
+def size(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1000 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}".replace(".", ",")
+        n /= 1000
+
+
+env.filters["size"] = size
+env.filters["clock"] = lambda ts: datetime.fromtimestamp(ts).strftime("%d.%m %H:%M:%S")
 env.filters["when"] = lambda ts: datetime.fromtimestamp(ts).strftime("%d.%m.%Y %H:%M")
 
 
@@ -109,6 +123,7 @@ def portal_app(gate):
         if not await gate.connect(code, mac, ip):
             per_phone.hit(mac)
             overall.hit("all")
+            gate.event("denied", f"telefon {mac} ({ip}) podał błędny kod")
             return render(request, mac, "bad_code", 400)
         raise web.HTTPSeeOther("/")
 
@@ -167,16 +182,28 @@ def admin_app(gate):
         tokens.pop(request.cookies.get("castgate", ""), None)
         raise web.HTTPSeeOther("/login")
 
-    async def index(request):
+    def device_list():
         now = time.time()
         devices = gate.db.devices()
         for d in devices:
             d["online"] = now - d["last_seen"] < ONLINE_WINDOW
             d["sessions"] = []
+            d["stat"] = gate.stat(d["id"])
         by_id = {d["id"]: d for d in devices}
         for s in gate.db.sessions():
             by_id[s["device_id"]]["sessions"].append(s)
-        return page("admin.html", devices=devices)
+        return devices
+
+    async def index(request):
+        others = sorted(gate.others.items(), key=lambda h: ipaddress.ip_address(h[0]))
+        return page("admin.html", devices=device_list(), others=others[:50])
+
+    async def activity(request):
+        devices = device_list()
+        wanted = request.query.get("device", "")
+        chosen = next((d for d in devices if d["id"] == wanted), None)
+        return page("activity.html", devices=[chosen] if chosen else devices, chosen=chosen,
+                    events=gate.db.events(chosen and chosen["id"]), kinds=KINDS)
 
     def device_of(request):
         device = gate.db.device(request.match_info["id"])
@@ -211,7 +238,7 @@ def admin_app(gate):
 
     app = web.Application(middlewares=[headers, guard], client_max_size=4096)
     app.add_routes([
-        web.get("/", index), web.get("/login", login_form), web.post("/login", login),
+        web.get("/", index), web.get("/activity", activity), web.get("/login", login_form), web.post("/login", login),
         web.post("/logout", logout), web.post("/device/{id}/label", label),
         web.post("/device/{id}/checkout", checkout), web.post("/device/{id}/delete", delete),
         web.get("/device/{id}/card", card), web.post("/session/{id}/end", end),

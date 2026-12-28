@@ -1,11 +1,13 @@
+import json
 import socket
+import sqlite3
 import struct
 import time
 
 import pytest
 from dnslib import QTYPE, DNSLabel, DNSQuestion, DNSRecord
 
-from castgate import auth, castv2, config, firewall, mdns
+from castgate import auth, castv2, config, firewall, mdns, scan
 from castgate.db import DB
 
 DEV = mdns.Found("abc", "Salon", "Chromecast", "10.0.20.5", 8009, b"Chromecast-abc", b"host-abc",
@@ -101,3 +103,34 @@ def test_bad_config(change):
     config.parse(BASE)
     with pytest.raises(config.ConfigError):
         config.parse({**BASE, **change})
+
+
+def test_real_id_keeps_room_settings(db):
+    db.set_label("abc", "Pokój 1")
+    db.add_session("02:00:00:00:00:01", "10.0.10.50", "abc", time.time() + 60)
+    before = db.device("abc")
+    db.rename_device("abc", "real")
+    after = db.device("real")
+    assert db.device("abc") is None and {**before, "id": "real"} == after
+    assert db.sessions()[0]["device_id"] == "real"
+
+
+def test_old_database_is_upgraded(tmp_path):
+    path = str(tmp_path / "old.db")
+    DB(path).con.close()
+    con = sqlite3.connect(path)
+    con.executescript("DROP TABLE events; ALTER TABLE devices DROP COLUMN mac")
+    con.close()
+    d = DB(path)
+    d.add_device(DEV, "10.0.10.200")
+    d.add_event("device", "test", d.device("abc"))
+    assert d.device("abc")["mac"] == "" and d.events()[0]["text"] == "test"
+
+
+def test_counters_and_arp():
+    out = json.dumps({"nftables": [{"metainfo": {}}, {"set": {"elem": [
+        {"elem": {"val": "10.0.20.5", "counter": {"packets": 2, "bytes": 99}}},
+        {"elem": {"val": {"concat": ["10.0.10.5", "10.0.10.200"]}, "timeout": 600, "counter": {"packets": 1, "bytes": 60}}}]}}]})
+    assert firewall.parse_counters(out) == {"10.0.20.5": 99, ("10.0.10.5", "10.0.10.200"): 60}
+    frame = scan.arp_request("02:00:00:00:00:01", "10.0.0.1", "10.0.0.2")
+    assert scan.parse_arp(frame) == ("10.0.0.1", "02:00:00:00:00:01")

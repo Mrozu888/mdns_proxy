@@ -7,6 +7,7 @@ every packet, before NAT, so an expired session is cut off at once. Entries also
 inside the kernel, which keeps the limit even if this service dies.
 """
 
+import json
 import math
 import time
 
@@ -27,16 +28,36 @@ table ip castgate {{
         type ipv4_addr . ether_addr . ipv4_addr
         flags timeout
     }}
+    set to_cast_bytes {{
+        type ipv4_addr
+        size 4096
+        flags dynamic
+    }}
+    set from_cast_bytes {{
+        type ipv4_addr
+        size 4096
+        flags dynamic
+    }}
+    set denied {{
+        type ipv4_addr . ipv4_addr
+        size 4096
+        flags dynamic,timeout
+        timeout 10m
+    }}
     chain guard {{
         type filter hook prerouting priority -150; policy accept;
         ip daddr {pool} jump to_cast
     }}
     chain to_cast {{
         iifname != "{guest}" drop
-        ip saddr . ether saddr . ip daddr != @sessions drop
+        ip saddr . ether saddr . ip daddr != @sessions goto refuse
         tcp dport {{ {", ".join(cfg.tcp_ports)} }} accept
         udp dport {{ {", ".join(cfg.udp_ports)} }} accept
         icmp type echo-request accept
+        drop
+    }}
+    chain refuse {{
+        update @denied {{ ip saddr . ip daddr counter }}
         drop
     }}
     chain nat_pre {{
@@ -45,6 +66,8 @@ table ip castgate {{
     }}
     chain forward {{
         type filter hook forward priority 0; policy accept;
+        iifname "{guest}" oifname "{cast}" ct status dnat update @to_cast_bytes {{ ip daddr counter }}
+        iifname "{cast}" oifname "{guest}" ct status dnat update @from_cast_bytes {{ ip saddr counter }}
         iifname "{guest}" oifname "{cast}" ct status dnat accept
         iifname "{cast}" oifname "{guest}" ct status dnat ct state established,related accept
         iifname {{ "{guest}", "{cast}" }} drop
@@ -78,3 +101,22 @@ async def load_base(cfg):
 
 async def update(devices, sessions):
     await run("nft", "-f", "-", stdin=set_rules(devices, sessions))
+
+
+def parse_counters(output):
+    """{key: bytes} from `nft -j list set`. Concatenated keys become tuples."""
+    result = {}
+    for item in json.loads(output)["nftables"]:
+        for entry in item.get("set", {}).get("elem", []):
+            entry = entry.get("elem", {}) if isinstance(entry, dict) else {}
+            value = entry.get("val")
+            if isinstance(value, dict):
+                value = tuple(value.get("concat", ()))
+            if value and "counter" in entry:
+                result[value] = entry["counter"]["bytes"]
+    return result
+
+
+async def counters(name):
+    _, out = await run("nft", "-j", "list", "set", "ip", "castgate", name)
+    return parse_counters(out)

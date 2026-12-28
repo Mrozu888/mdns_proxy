@@ -5,12 +5,15 @@ import ipaddress
 import logging
 import time
 
-from . import castv2, firewall, system
+from . import castv2, firewall, scan, system
 from .mdns import Discovery, GuestResponder
 
 log = logging.getLogger("castgate")
 
 ONLINE_WINDOW = 180
+SCAN_INTERVAL = 60
+MONITOR_INTERVAL = 10
+TRAFFIC_IDLE = 60
 
 
 class Gate:
@@ -19,7 +22,11 @@ class Gate:
         self.db = db
         self.lock = asyncio.Lock()
         self.tasks = set()
-        self.pending = set()
+        self.pending = {}    # device id -> MAC, while an address is being picked
+        self.others = {}     # hosts on the cast VLAN that are not Chromecasts: ip -> MAC
+        self.stats = {}      # device id -> live activity, see stat()
+        self.denied = set()
+        self.asked = {}
         self.by_mac = {}
         self.guest = self.cast = self.responder = self.discovery = None
 
@@ -38,10 +45,13 @@ class Gate:
             system.sysctl(f"net/ipv4/conf/{name}/arp_ignore", 1)
         system.sysctl("net/ipv4/ip_forward", 1)
         await self.sync()
-        self.responder = GuestResponder(self.guest, self.devices_for, self.client_seen)
+        self.responder = GuestResponder(self.guest, self.devices_for, self.client_seen, self.answered)
         self.discovery = Discovery(self.cast, self.device_found)
         self.spawn(self._discover())
+        if cfg.scan:
+            self.spawn(self._scan())
         self.spawn(self._maintain())
+        self.spawn(self._monitor())
         log.info("start: goście %s (%s), Chromecasty %s (%s)", self.guest.name, self.guest.network,
                  self.cast.name, self.cast.network)
 
@@ -51,6 +61,11 @@ class Gate:
         for part in (self.responder, self.discovery):
             if part:
                 part.close()
+
+    def event(self, kind, text, device=None):
+        """Write to the activity log shown in the panel, and to the journal."""
+        self.db.add_event(kind, text, device)
+        log.info("%s%s", f"[{device['label'] or device['name']}] " if device else "", text)
 
     def spawn(self, coro):
         task = asyncio.create_task(coro)
@@ -91,14 +106,25 @@ class Gate:
 
     def device_found(self, dev):
         known = self.db.device(dev.id)
+        if not known and dev.mac:
+            # Found earlier by scanning, without its real ID. Keep the room's label and code.
+            guess = f"mac-{dev.mac.replace(':', '')}"
+            if guess in self.pending:
+                return
+            if self.db.device(guess):
+                self.db.rename_device(guess, dev.id)
+                if guess in self.stats:
+                    self.stats[dev.id] = self.stats.pop(guess)
+                known = self.db.device(dev.id)
         if known:
             changed = any(known[k] != getattr(dev, k) for k in ("ip", "port", "instance", "host", "txt"))
             self.db.refresh_device(dev)
             if changed:
-                log.info("zmiana danych %s (%s)", dev.name, dev.ip)
+                if known["ip"] != dev.ip:
+                    self.event("device", f"nowy adres: {known['ip']} → {dev.ip}", known)
                 self.spawn(self.sync())
         elif dev.id not in self.pending:
-            self.pending.add(dev.id)
+            self.pending[dev.id] = dev.mac
             self.spawn(self._add_device(dev))
 
     async def _add_device(self, dev):
@@ -114,13 +140,141 @@ class Gate:
                 if any(d["vip"] == vip for d in self.db.devices()):
                     continue
                 self.db.add_device(dev, vip)
-                log.info("nowy Chromecast %s (%s) -> %s", dev.name, dev.ip, vip)
+                self.event("device", f"wykryto Chromecast {dev.ip}, adres dla gości {vip}",
+                           self.db.device(dev.id))
                 await self.sync()
                 return
             log.error("brak wolnych adresów w vip_pool dla %s", dev.name)
             await asyncio.sleep(60)
         finally:
-            self.pending.discard(dev.id)
+            self.pending.pop(dev.id, None)
+
+    async def _scan(self):
+        while True:
+            try:
+                await self.scan_once()
+            except (OSError, system.CommandError) as e:
+                log.warning("skanowanie VLAN-u Chromecastów: %s", e)
+            await asyncio.sleep(SCAN_INTERVAL)
+
+    async def scan_once(self):
+        hosts = await scan.arp_scan(self.cast)
+        limit = asyncio.Semaphore(32)
+
+        async def probe(ip):
+            async with limit:
+                return await scan.port_open(ip)
+
+        ready = dict(zip(hosts, await asyncio.gather(*(probe(ip) for ip in hosts))))
+        chromecasts = {ip: mac for ip, mac in hosts.items() if ready[ip]}
+        for ip, mac in chromecasts.items():
+            self.discovery.query_host(ip, mac)
+        await asyncio.sleep(1.5)  # an mDNS answer is the best source of identity
+        await asyncio.gather(*(self._host_found(ip, mac) for ip, mac in chromecasts.items()))
+        known = {d["ip"] for d in self.db.devices()}
+        self.others = {ip: mac for ip, mac in hosts.items() if not ready[ip] and ip not in known}
+
+    async def _host_found(self, ip, mac):
+        same = [d for d in self.db.devices() if d["mac"] == mac]
+        if len(same) > 1:  # a Wi-Fi extender can put several devices behind one MAC
+            same = [d for d in same if d["ip"] == ip]
+        if same:
+            device = same[0]
+            self.db.touch_device(device["id"], ip, mac)
+            if device["ip"] != ip:
+                self.event("device", f"nowy adres: {device['ip']} → {ip}", device)
+                await self.sync()
+            return
+        if mac in self.pending.values():
+            return
+        found = await scan.identify(ip, mac)
+        known = self.db.device(found.id)
+        if known:
+            self.db.touch_device(found.id, ip, mac)
+            if known["ip"] != ip:
+                await self.sync()
+        elif mac not in self.pending.values():
+            self.device_found(found)
+
+    # Activity
+
+    def stat(self, device_id):
+        return self.stats.setdefault(device_id, {
+            "to": 0, "from": 0, "rate": 0, "active_at": 0, "active": False, "apps": None, "online": None})
+
+    def answered(self, mac, device):
+        """A phone with a session looked for its Chromecast. Logged once per 10 minutes."""
+        now = time.monotonic()
+        if now - self.asked.get((mac, device["id"]), -600) >= 600:
+            self.asked = {k: t for k, t in self.asked.items() if now - t < 600}
+            self.asked[mac, device["id"]] = now
+            self.event("phone", f"telefon {mac} szuka Chromecasta, wysłano odpowiedź", device)
+
+    async def _monitor(self):
+        rounds = 0
+        while True:
+            try:
+                await self._read_traffic()
+                await self._read_denied()
+                if rounds % 3 == 0:
+                    await self._read_apps()
+                if rounds % 360 == 0:
+                    self.db.prune_events()
+            except (OSError, ValueError, KeyError, system.CommandError) as e:
+                log.warning("podgląd aktywności: %r", e)
+            rounds += 1
+            await asyncio.sleep(MONITOR_INTERVAL)
+
+    async def _read_traffic(self):
+        to, back = await firewall.counters("to_cast_bytes"), await firewall.counters("from_cast_bytes")
+        now = time.time()
+        for d in self.db.devices():
+            st = self.stat(d["id"])
+            new_to, new_from = to.get(d["ip"], 0), back.get(d["ip"], 0)
+            # A new address starts a new counter
+            delta = max(0, new_to - st["to"]) + max(0, new_from - st["from"])
+            st.update({"to": new_to, "from": new_from, "rate": delta / MONITOR_INTERVAL})
+            if delta:
+                st["active_at"] = now
+            if delta and not st["active"]:
+                st["active"] = True
+                self.event("traffic", "telefon wymienia dane z Chromecastem", d)
+            elif st["active"] and now - st["active_at"] > TRAFFIC_IDLE:
+                st["active"] = False
+                self.event("traffic", "koniec ruchu z telefonem", d)
+            online = now - d["last_seen"] < ONLINE_WINDOW
+            if st["online"] is not None and online != st["online"]:
+                self.event("device", "znowu online" if online else "offline, nie odpowiada", d)
+            st["online"] = online
+
+    async def _read_denied(self):
+        current = set(await firewall.counters("denied"))
+        by_vip = {d["vip"]: d for d in self.db.devices()}
+        for ip, vip in current - self.denied:
+            if vip in by_vip:
+                self.event("denied", f"zablokowano {ip}: brak aktywnej sesji", by_vip[vip])
+        self.denied = current
+
+    async def _read_apps(self):
+        limit = asyncio.Semaphore(16)
+
+        async def check(d):
+            async with limit:
+                try:
+                    apps = await castv2.running_apps(d["ip"], d["port"])
+                except (OSError, ValueError, KeyError, EOFError, asyncio.TimeoutError):
+                    apps = None
+            st = self.stat(d["id"])
+            if apps is not None:
+                before = st["apps"] or []
+                for app in [a for a in apps if a not in before]:
+                    self.event("app", f"uruchomiono: {app}", d)
+                for app in [a for a in before if a not in apps]:
+                    self.event("app", f"zakończono: {app}", d)
+            st["apps"] = apps
+
+        now = time.time()
+        await asyncio.gather(*(check(d) for d in self.db.devices() if now - d["last_seen"] < ONLINE_WINDOW))
 
     # Sessions
 
@@ -129,7 +283,7 @@ class Gate:
         if ipaddress.IPv4Address(ip) not in self.guest.network:
             return
         if self.db.move_sessions(mac, ip):
-            log.info("telefon %s ma nowy adres %s", mac, ip)
+            self.event("phone", f"telefon {mac} ma nowy adres {ip}")
             self.spawn(self.sync())
 
     async def connect(self, code, mac, ip):
@@ -139,7 +293,7 @@ class Gate:
         self.db.move_sessions(mac, ip)
         self.db.add_session(mac, ip, device["id"], time.time() + self.cfg.session_hours * 3600)
         await self.sync()
-        log.info("sesja: %s (%s) -> %s", mac, ip, device["label"] or device["name"])
+        self.event("session", f"telefon {mac} ({ip}) podał poprawny kod", device)
         self.spawn(self._announce(mac, device["id"]))
         return device
 
@@ -159,7 +313,7 @@ class Gate:
         await self.sync()
         still_used = {s["device_id"] for s in self.db.sessions()}
         for s in sessions:
-            log.info("koniec sesji: %s -> %s", s["mac"], s["label"] or s["name"])
+            self.event("session", f"koniec dostępu telefonu {s['mac']}", devices[s["device_id"]])
             self.responder.announce(s["mac"], devices[s["device_id"]], goodbye=True)
         if self.cfg.stop_playback:
             for device_id in {s["device_id"] for s in sessions} - still_used:
@@ -168,13 +322,14 @@ class Gate:
     async def _stop_playback(self, device):
         try:
             if await castv2.stop_playback(device["ip"], device["port"]):
-                log.info("zatrzymano odtwarzanie na %s", device["label"] or device["name"])
+                self.event("app", "zatrzymano odtwarzanie po zakończeniu sesji", device)
         except (OSError, ValueError, KeyError, EOFError, asyncio.TimeoutError) as e:
             log.warning("nie udało się zatrzymać odtwarzania na %s: %r", device["ip"], e)
 
     async def checkout(self, device_id):
         """End every session on a device and issue a new code."""
         self.db.rotate_code(device_id)
+        self.event("session", "wymeldowanie, nowy kod", self.db.device(device_id))
         await self.end_sessions([s for s in self.db.sessions() if s["device_id"] == device_id])
 
     async def delete_device(self, device_id):

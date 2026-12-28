@@ -10,6 +10,11 @@ cast_interface = "ens19"
 # MUSZĄ być wyłączone z puli DHCP.
 vip_pool = "10.0.10.200-10.0.10.239"
 
+[discovery]
+# Co minutę szukaj urządzeń w całym VLAN-ie Chromecastów (ARP + port 8009),
+# także gdy ich mDNS nie dociera do serwera
+scan = true
+
 [portal]
 port = 80
 # Adres w kodzie QR. Puste = http://<IP serwera w sieci gości>

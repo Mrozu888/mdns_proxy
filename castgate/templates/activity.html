@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head><title>CastGate: aktywność</title>{% include "style.html" %}
+<meta http-equiv="refresh" content="10">
+<style>
+main { max-width: 60rem; margin: 0 auto; padding: 1.5rem 1rem; }
+header { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+th, td { text-align: left; padding: .5rem .75rem .5rem 0; border-top: 1px solid var(--line); vertical-align: top; }
+th { border-top: 0; color: var(--dim); }
+.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+section h2 { margin-bottom: .5rem; }
+</style></head>
+<body><main>
+<header><h1>{% if chosen %}{{ chosen.label or chosen.name }}{% else %}Aktywność{% endif %}</h1>
+<div>{% if chosen %}<a class="button" href="/activity">Wszystkie urządzenia</a> {% endif %}<a class="button" href="/">Panel</a></div></header>
+<section class="card"><h2>Teraz</h2>
+<div class="scroll"><table>
+<tr><th>Urządzenie</th><th>Stan</th><th>Telefony</th><th>Do Chromecasta</th><th>Od Chromecasta</th></tr>
+{% for d in devices %}
+<tr><td><a href="/activity?device={{ d.id|urlencode }}">{{ d.label or d.name }}</a><br><span class="dim">{{ d.ip }}</span></td>
+<td>{% if d.online %}{% include "now.html" %}{% else %}<span class="error">Offline</span>{% endif %}</td>
+<td>{{ d.sessions|length }}</td><td class="num">{{ d.stat.to|size }}</td><td class="num">{{ d.stat["from"]|size }}</td></tr>
+{% else %}<tr><td colspan="5">Nie znaleziono jeszcze żadnego Chromecasta.</td></tr>
+{% endfor %}
+</table></div>
+<p class="dim">Ruch liczony od startu usługi, tylko między telefonami i Chromecastami. Filmy Chromecast pobiera z internetu przez router, więc tych danych tu nie widać.</p></section>
+<section class="card"><h2>Dziennik</h2>
+<div class="scroll"><table>
+<tr><th>Czas</th><th>Rodzaj</th>{% if not chosen %}<th>Urządzenie</th>{% endif %}<th>Zdarzenie</th></tr>
+{% for e in events %}
+<tr><td class="num">{{ e.ts|clock }}</td><td{% if e.kind == "denied" %} class="error"{% endif %}>{{ kinds.get(e.kind, e.kind) }}</td>{% if not chosen %}<td>{{ e.device }}</td>{% endif %}<td>{{ e.text }}</td></tr>
+{% else %}<tr><td colspan="4">Nic się jeszcze nie wydarzyło.</td></tr>
+{% endfor %}
+</table></div>
+<p class="dim">Strona odświeża się co 10 sekund. Dziennik obejmuje ostatnie 14 dni, tu widać 300 najnowszych zdarzeń.</p></section>
+</main></body></html>

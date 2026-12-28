@@ -1,0 +1,1 @@
+{% if d.stat.apps %}Na ekranie: <strong>{{ d.stat.apps|join(", ") }}</strong>{% elif d.stat.apps is none %}Stan ekranu nieznany{% else %}Bezczynny{% endif %} · {% if d.stat.active %}<span class="ok">Ruch z telefonem: {{ d.stat.rate|size }}/s</span>{% else %}Brak ruchu z telefonem{% endif %}

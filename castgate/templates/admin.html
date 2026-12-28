@@ -13,7 +13,7 @@ li { border-top: 1px solid var(--line); padding: .6rem 0; }
 </style></head>
 <body><main>
 <header><h1>Chromecasty</h1>
-<div class="row"><a class="button" href="/">Odśwież</a><form method="post" action="/logout"><button>Wyloguj</button></form></div></header>
+<div class="row"><a class="button" href="/activity">Aktywność i logi</a><a class="button" href="/">Odśwież</a><form method="post" action="/logout"><button>Wyloguj</button></form></div></header>
 {% for d in devices %}
 <section class="card">
   <div class="row">
@@ -24,12 +24,14 @@ li { border-top: 1px solid var(--line); padding: .6rem 0; }
   </div>
   <p class="dim">{% if d.online %}<span class="ok">Online</span>{% else %}<span class="error">Offline</span>, ostatnio {{ d.last_seen|when }}{% endif %}
   · {{ d.name }}{% if d.model %} ({{ d.model }}){% endif %} · {{ d.ip }} → {{ d.vip }}</p>
+  {% if d.online %}<p class="dim">{% include "now.html" %}</p>{% endif %}
   {% if d.sessions %}<ul>{% for s in d.sessions %}
     <li class="row"><span>{{ s.mac }} <span class="dim">{{ s.ip }}, do {{ s.expires|when }}</span></span>
     <form method="post" action="/session/{{ s.id }}/end"><button>Rozłącz</button></form></li>
   {% endfor %}</ul>{% endif %}
   <div class="actions">
     <a class="button" href="/device/{{ d.id|urlencode }}/card">Karta z kodem QR</a>
+    <a class="button" href="/activity?device={{ d.id|urlencode }}">Logi</a>
     <form method="post" action="/device/{{ d.id|urlencode }}/checkout"><button>Wymelduj i zmień kod</button></form>
     {% if not d.online %}<form method="post" action="/device/{{ d.id|urlencode }}/delete"><button class="bad">Usuń</button></form>{% endif %}
   </div>
@@ -38,4 +40,9 @@ li { border-top: 1px solid var(--line); padding: .6rem 0; }
 <section class="card"><h2>Nie znaleziono jeszcze żadnego Chromecasta</h2>
 <p>Urządzenia pojawią się tu same w ciągu minuty. Jeśli tak się nie stanie, uruchom na serwerze <code>sudo castgate doctor</code>.</p></section>
 {% endfor %}
+{% if others %}
+<section class="card"><h2>Inne urządzenia w VLAN-ie Chromecastów</h2>
+<p class="dim">Odpowiadają w sieci, ale nie mają otwartego portu Cast (8009), więc nie są udostępniane gościom.</p>
+<ul>{% for ip, mac in others %}<li>{{ ip }} <span class="dim">{{ mac }}</span></li>{% endfor %}</ul></section>
+{% endif %}
 </main></body></html>

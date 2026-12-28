@@ -42,12 +42,17 @@ def devices():
     return {d["id"]: d for d in db("SELECT * FROM devices")}
 
 
-for _ in range(20):
-    if len(devices()) == 2:
+for _ in range(30):
+    if len(devices()) == 5:
         break
     time.sleep(1)
 d = devices()
-check("both Chromecasts discovered", sorted(d), ["one", "two"])
+UDN = "00112233445566778899aabbccddeeff"
+garage = "mac-" + sh("ip netns exec cc5 cat /sys/class/net/c5/address").replace(":", "")
+check("all Chromecasts discovered, with and without mDNS", sorted(d), sorted(["one", "two", "three", UDN, garage]))
+check("direct mDNS query gives the real identity", d.get("three", {}).get("name"), "Taras")
+check("identity read over HTTP", d.get(UDN, {}).get("name"), "Kuchnia")
+check("gateway is not treated as a Chromecast", "10.0.20.1" in [x["ip"] for x in d.values()], False)
 one, two = d["one"], d["two"]
 check("address already used on the network is skipped", "10.0.10.200" in (one["vip"], two["vip"]), False)
 check("service runs as an unprivileged user", sh("ps -o user= -C python3 | grep -c castgate"), "1")
@@ -111,13 +116,17 @@ check("label saved and escaped", curl("admin", f"-b /tmp/jar {PANEL}/"), lambda 
 card = curl("admin", f"-b /tmp/jar {PANEL}/device/one/card")
 check("card has QR code", card, lambda p: "data:image/svg+xml" in p and one["code"] in p)
 
-# Service restart keeps the session
+check("panel lists the other host separately", panel, lambda p: "Inne urządzenia" in p and "10.0.20.1 " in p)
+
+# Service restart keeps the session. Meanwhile DHCP gives one Chromecast a new address.
+sh("ip -n cc4 addr flush dev c4; ip -n cc4 addr add 10.0.20.44/24 dev c4")
 sh("systemctl restart castgate"), time.sleep(3)
 check("session survives a restart", phone("a", "tcp", one["vip"], 8009), "ok")
 check("visible after a restart", phone("a", "see", "10.0.10.60"), f"Chromecast-one {one['vip']} up")
 sh("systemctl stop castgate")
 check("fails closed when stopped", phone("b", "tcp", one["vip"], 8009), "blocked")
 sh("systemctl start castgate"), time.sleep(3)
+check("Chromecast followed to its new address", devices()[UDN]["ip"], "10.0.20.44")
 
 # Checkout
 status("admin", f"-c /tmp/jar -d password=test-password {PANEL}/login")
@@ -139,9 +148,28 @@ db(f"UPDATE sessions SET expires={time.time() + 1}")
 time.sleep(8)
 check("expired session removed", (db("SELECT * FROM sessions"), phone("a", "tcp", one["vip"], 8009)), ([], "blocked"))
 
+new = devices()[UDN]["code"]
+check("code works for a device without mDNS", status("a", f"-d code={new} {PORTAL}/connect"), "303")
+check("phone sees a device without mDNS", phone("a", "see", "10.0.10.60"), lambda s: s.startswith("Chromecast-" + UDN) and s.endswith(" up"))
+check("phone casts to a device without mDNS", phone("a", "tcp", devices()[UDN]["vip"], 8009), "ok")
+
 for _ in range(6):
     status("b", f"-d code=1 {PORTAL}/connect")
 check("guessing is rate limited", status("b", f"-d code=1 {PORTAL}/connect"), "429")
+phone("b", "tcp", one["vip"], 8009)
+time.sleep(11)  # one monitoring round
+events = " | ".join(f"{e['kind']}:{e['device']}:{e['text']}" for e in db("SELECT * FROM events"))
+for name, text in (("discovery", "wykryto Chromecast 10.0.20.11"), ("new address", "10.0.20.14 → 10.0.20.44"),
+                   ("correct code", "podał poprawny kod"), ("wrong code", "podał błędny kod"),
+                   ("phone query", "szuka Chromecasta"), ("app started", "uruchomiono: X"),
+                   ("app ended", "zakończono: X"), ("checkout", "wymeldowanie"),
+                   ("traffic", "wymienia dane"), ("blocked phone", "zablokowano 10.0.10.51")):
+    check(f"log has: {name}", events, lambda e: text in e)
+status("admin", f"-c /tmp/jar -d password=test-password {PANEL}/login")
+page = curl("admin", f"-b /tmp/jar {PANEL}/activity")
+check("activity page shows traffic", page, lambda p: "Ruch z telefonem" in p and "wymienia dane" in p)
+page = curl("admin", f"-b /tmp/jar '{PANEL}/activity?device=two'")
+check("activity page filters by device", page, lambda p: "Sypialnia" in p and "Kuchnia" not in p)
 check("doctor passes", subprocess.run("castgate doctor", shell=True, capture_output=True).returncode, 0)
 log = sh("journalctl -u castgate --no-pager")
 check("no tracebacks in the log", log, lambda l: "Traceback" not in l and "ERROR" not in l)

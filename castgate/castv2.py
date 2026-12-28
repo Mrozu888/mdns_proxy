@@ -57,7 +57,7 @@ def decode(body):
     return fields.get(4, b"").decode(), json.loads(fields.get(6) or b"{}")
 
 
-async def _stop(ip, port):
+async def _session(ip, port, stop):
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE  # Chromecasts use self-signed certificates
@@ -66,7 +66,7 @@ async def _stop(ip, port):
         writer.write(encode(CONNECTION, {"type": "CONNECT"}))
         writer.write(encode(RECEIVER, {"type": "GET_STATUS", "requestId": 1}))
         await writer.drain()
-        stopping = False
+        running = None
         while True:
             size = struct.unpack("!I", await reader.readexactly(4))[0]
             if size > 1 << 20:
@@ -74,17 +74,24 @@ async def _stop(ip, port):
             namespace, data = decode(await reader.readexactly(size))
             if namespace != RECEIVER or data.get("type") != "RECEIVER_STATUS":
                 continue
+            if running is not None:
+                return running
             apps = [a for a in data.get("status", {}).get("applications", []) if not a.get("isIdleScreen")]
-            if stopping or not apps:
-                return stopping
+            running = [str(a.get("displayName") or a.get("appId") or "?")[:64] for a in apps]
+            if not stop or not apps:
+                return running
             for app in apps:
                 writer.write(encode(RECEIVER, {"type": "STOP", "requestId": 2, "sessionId": app["sessionId"]}))
             await writer.drain()
-            stopping = True
     finally:
         writer.close()
 
 
+async def running_apps(ip, port=8009, timeout=5):
+    """Names of the apps on screen; empty when the device is idle."""
+    return await asyncio.wait_for(_session(ip, port, False), timeout)
+
+
 async def stop_playback(ip, port=8009, timeout=8):
-    """True if something was playing and got stopped."""
-    return await asyncio.wait_for(_stop(ip, port), timeout)
+    """Stop whatever is playing. Returns the names of the stopped apps."""
+    return await asyncio.wait_for(_session(ip, port, True), timeout)
