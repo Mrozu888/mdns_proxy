@@ -138,23 +138,27 @@ def portal_app(gate):
     return app
 
 
+def panel_allowed(ip, allow, guest_net, cast_net):
+    """Guests and Chromecasts share networks with this server, so they are refused by default."""
+    ip = ipaddress.ip_address(ip)
+    if ip.is_loopback or any(ip in n for n in allow):
+        return True
+    return ip not in guest_net and ip not in cast_net
+
+
 def admin_app(gate):
     cfg = gate.cfg
     tokens = {}
     failures = auth.Limiter(5, 300)
     lifetime = 12 * 3600
 
-    def allowed(ip):
-        """Guests and Chromecasts share networks with this server, so they are refused by default."""
-        ip = ipaddress.ip_address(ip)
-        if ip.is_loopback or any(ip in n for n in cfg.admin_allow):
-            return True
-        return ip not in gate.guest.network and ip not in gate.cast.network
-
     @web.middleware
     async def guard(request, handler):
-        if not allowed(request.remote):
-            raise web.HTTPForbidden(text="Panel jest niedostępny z tej sieci (ustawienie [admin] allow).")
+        if not panel_allowed(request.remote, cfg.admin_allow, gate.guest.network, gate.cast.network):
+            raise web.HTTPForbidden(text=(
+                f"Panel jest niedostępny z Twojego adresu: {request.remote}\n\n"
+                "Dopisz ten adres lub jego sieć do allow w sekcji [admin] pliku /etc/castgate/config.toml,\n"
+                "a potem uruchom: sudo systemctl restart castgate\n"))
         if request.path != "/login" and tokens.get(request.cookies.get("castgate", ""), 0) < time.time():
             raise web.HTTPSeeOther("/login")
         return await handler(request)

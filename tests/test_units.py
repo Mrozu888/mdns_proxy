@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import socket
 import sqlite3
@@ -7,7 +8,7 @@ import time
 import pytest
 from dnslib import QTYPE, DNSLabel, DNSQuestion, DNSRecord
 
-from castgate import auth, castv2, config, firewall, mdns, scan
+from castgate import auth, castv2, config, firewall, mdns, scan, web
 from castgate.db import DB
 
 DEV = mdns.Found("abc", "Salon", "Chromecast", "10.0.20.5", 8009, b"Chromecast-abc", b"host-abc",
@@ -134,3 +135,13 @@ def test_counters_and_arp():
     assert firewall.parse_counters(out) == {"10.0.20.5": 99, ("10.0.10.5", "10.0.10.200"): 60}
     frame = scan.arp_request("02:00:00:00:00:01", "10.0.0.1", "10.0.0.2")
     assert scan.parse_arp(frame) == ("10.0.0.1", "02:00:00:00:00:01")
+
+
+def test_panel_access():
+    guest, cast = ipaddress.ip_network("192.168.10.0/24"), ipaddress.ip_network("192.168.20.0/24")
+    # An address with a prefix, as printed by `ip addr`, means the whole network
+    allow = config.parse({**BASE, "admin": {"allow": ["192.168.10.5/24"]}}).admin_allow
+    assert not web.panel_allowed("192.168.10.77", [], guest, cast)
+    assert web.panel_allowed("192.168.10.77", allow, guest, cast)
+    assert not web.panel_allowed("192.168.20.9", allow, guest, cast)
+    assert web.panel_allowed("192.168.1.2", [], guest, cast)

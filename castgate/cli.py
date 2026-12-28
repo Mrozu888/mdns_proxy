@@ -23,6 +23,7 @@ async def serve(cfg):
     gate = Gate(cfg, DB(os.path.join(cfg.state_dir, "castgate.db"), cfg.code_length))
     await gate.start()
     runners = await web.serve(gate)
+    logging.info("panel admina, dodatkowo dozwolone sieci: %s", ", ".join(map(str, cfg.admin_allow)) or "brak")
     logging.info("portal: port %s, panel admina: port %s", cfg.portal_port, cfg.admin_port)
     await stop.wait()
     for runner in runners:
