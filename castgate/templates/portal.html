@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head><title>{{ t.title }}</title>{% include "style.html" %}</head>
+<body><main class="narrow">
+<h1>{{ t.title }}</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% for s in sessions %}
+<section class="card">
+  <p class="ok">{{ t.connected }}</p>
+  <h2>{{ s.label or s.name }}</h2>
+  <p>{{ t.how }}</p>
+  <p class="dim">{{ t.tip }}</p>
+  <p class="dim">{{ t.until }}: {{ s.expires|when }}</p>
+  <form method="post" action="/disconnect"><input type="hidden" name="session" value="{{ s.id }}"><button class="bad">{{ t.disconnect }}</button></form>
+</section>
+{% endfor %}
+{% if reachable %}
+<form class="card" method="post" action="/connect">
+  {% if sessions %}<h2>{{ t.another }}</h2>{% else %}<p>{{ t.intro }}</p>{% endif %}
+  <label for="code">{{ t.code }}</label>
+  <input class="code" id="code" name="code" value="{{ code if not sessions }}" inputmode="numeric" autocomplete="off" maxlength="{{ length + 4 }}" required>
+  <button class="main">{{ t.connect }}</button>
+</form>
+{% endif %}
+</main></body></html>

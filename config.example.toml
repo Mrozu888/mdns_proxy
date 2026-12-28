@@ -1,0 +1,34 @@
+# Konfiguracja CastGate. Instalator tworzy z tego pliku /etc/castgate/config.toml.
+# Po zmianie: sudo systemctl restart castgate
+
+[network]
+# Interfejs w VLAN-ie gości (telefony) i w VLAN-ie Chromecastów
+guest_interface = "ens18"
+cast_interface = "ens19"
+
+# Wolne adresy w sieci gości, po jednym na Chromecast.
+# MUSZĄ być wyłączone z puli DHCP.
+vip_pool = "10.0.10.200-10.0.10.239"
+
+[portal]
+port = 80
+# Adres w kodzie QR. Puste = http://<IP serwera w sieci gości>
+url = ""
+
+[admin]
+port = 8080
+# Z sieci gości i Chromecastów panel jest zablokowany. Tu można dopisać wyjątki,
+# np. ["10.0.10.50/32"]
+allow = []
+
+[sessions]
+# Jak długo działa dostęp po wpisaniu kodu
+hours = 24
+code_length = 6
+# Zatrzymaj odtwarzanie, gdy skończy się ostatnia sesja na urządzeniu
+stop_playback = true
+
+[cast]
+# Porty otwierane do Chromecasta. UDP służy do mirroringu ekranu.
+tcp_ports = ["8008-8009", "8443"]
+udp_ports = ["32768-61000"]

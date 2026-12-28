@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head><title>{{ device.label or device.name }}</title>{% include "style.html" %}
+<style>
+main { text-align: center; }
+img { width: 14rem; max-width: 100%; background: #fff; }
+.big { font-size: 2.5rem; font-weight: 700; letter-spacing: .15em; margin: 0; }
+@media print { :root { --bg: #fff; --card: #fff; --ink: #000; --dim: #333; } .noprint { display: none; } }
+</style></head>
+<body><main class="narrow">
+<section class="card">
+  <h1>{{ device.label or device.name }}</h1>
+  <p>{{ pl.title }}<br><span lang="en">{{ en.title }}</span></p>
+  <img src="{{ qr }}" alt="Kod QR do strony {{ url }}">
+  <p class="big">{{ device.code }}</p>
+  <p>{{ url }}</p>
+</section>
+<p class="noprint dim">Wydrukuj stronę z menu przeglądarki. Po wymeldowaniu kod się zmienia i karta wymaga ponownego wydruku.</p>
+<p class="noprint"><a class="button" href="/">Wróć</a></p>
+</main></body></html>

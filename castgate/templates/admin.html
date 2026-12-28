@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head><title>CastGate: panel</title>{% include "style.html" %}
+<style>
+main { max-width: 60rem; margin: 0 auto; padding: 1.5rem 1rem; }
+header, .row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; justify-content: space-between; }
+header { margin-bottom: 1rem; }
+.big { font-size: 1.75rem; font-weight: 700; letter-spacing: .1em; font-variant-numeric: tabular-nums; }
+.name { display: flex; gap: .5rem; flex: 1 1 16rem; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+ul { list-style: none; margin: 1rem 0 0; padding: 0; }
+li { border-top: 1px solid var(--line); padding: .6rem 0; }
+</style></head>
+<body><main>
+<header><h1>Chromecasty</h1>
+<div class="row"><a class="button" href="/">Odśwież</a><form method="post" action="/logout"><button>Wyloguj</button></form></div></header>
+{% for d in devices %}
+<section class="card">
+  <div class="row">
+    <form class="name" method="post" action="/device/{{ d.id|urlencode }}/label">
+      <input name="label" value="{{ d.label }}" placeholder="Nazwa, np. Pokój 203" aria-label="Nazwa dla {{ d.name }}" maxlength="64"><button>Zapisz</button>
+    </form>
+    <span class="big">{{ d.code }}</span>
+  </div>
+  <p class="dim">{% if d.online %}<span class="ok">Online</span>{% else %}<span class="error">Offline</span>, ostatnio {{ d.last_seen|when }}{% endif %}
+  · {{ d.name }}{% if d.model %} ({{ d.model }}){% endif %} · {{ d.ip }} → {{ d.vip }}</p>
+  {% if d.sessions %}<ul>{% for s in d.sessions %}
+    <li class="row"><span>{{ s.mac }} <span class="dim">{{ s.ip }}, do {{ s.expires|when }}</span></span>
+    <form method="post" action="/session/{{ s.id }}/end"><button>Rozłącz</button></form></li>
+  {% endfor %}</ul>{% endif %}
+  <div class="actions">
+    <a class="button" href="/device/{{ d.id|urlencode }}/card">Karta z kodem QR</a>
+    <form method="post" action="/device/{{ d.id|urlencode }}/checkout"><button>Wymelduj i zmień kod</button></form>
+    {% if not d.online %}<form method="post" action="/device/{{ d.id|urlencode }}/delete"><button class="bad">Usuń</button></form>{% endif %}
+  </div>
+</section>
+{% else %}
+<section class="card"><h2>Nie znaleziono jeszcze żadnego Chromecasta</h2>
+<p>Urządzenia pojawią się tu same w ciągu minuty. Jeśli tak się nie stanie, uruchom na serwerze <code>sudo castgate doctor</code>.</p></section>
+{% endfor %}
+</main></body></html>

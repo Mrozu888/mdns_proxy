@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head><title>CastGate: logowanie</title>{% include "style.html" %}</head>
+<body><main class="narrow">
+<form class="card" method="post" action="/login">
+  <h1>CastGate</h1>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <label for="password">Hasło administratora</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+  <button class="main">Zaloguj</button>
+</form>
+</main></body></html>
